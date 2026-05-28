@@ -503,15 +503,17 @@ trait ModuleUtils {
             $element_type = $field_config['elementType'];
 
             if (!in_array($element_type, $metadata['unstructuredFieldTypes'])) {
+                $dd_values = $this->getFieldValues($field_name, $Proj);
                 switch ($element_type) {
                     case 'select':
                     case 'radio':
-                        $dd_values = $this->getDictionaryValuesFor($field_name);
+                    case 'yesno':
+                    case 'truefalse':
+                    case 'sql':
                         $field_result['value'] = $dd_values[$field_value] ?? $field_value;
                         break;
                     case 'checkbox':
                         if (is_array($field_value)) {
-                            $dd_values = $this->getDictionaryValuesFor($field_name);
                             $selected = [];
                             foreach ($field_value as $k => $v) {
                                 if ($v === '1') {
@@ -519,20 +521,6 @@ trait ModuleUtils {
                                 }
                             }
                             $field_result['value'] = $selected;
-                        }
-                        break;
-                    case 'yesno':
-                    case 'truefalse':
-                        $field_result['value'] = $metadata['customDictionaryValues'][$element_type][$field_value] ?? $field_value;
-                        break;
-                    case 'sql':
-                        $sql_values = $this->getSqlValuesFor($Proj, $field_name);
-                        if (isset($sql_values[$field_value])) {
-                            $field_value = $sql_values[$field_value];
-                        } else if ($field_value !== null && $field_value != '') {
-                            // we don't want to show the raw value if a match is not found
-                            // TODO should we change this?
-                            $field_value = "";
                         }
                         break;
                     default:
