@@ -52,6 +52,7 @@ trait ModuleUtils {
         $config['metadata'] = $this->buildProjectMetadata($Proj);
         $config['primaryFilterMetadata'] = $this->buildPrimaryFilterMetadata($Proj, $primary_filter_field);
         $config['filterField'] = $this->buildFilterFieldConfig($Proj, $list_config, $config['metadata']);
+        $config['filterField2'] = $this->buildFilterFieldConfig($Proj, $list_config, $config['metadata'], 'display_filter_fields_2');
         $config['displayFields'] = $this->buildDisplayFieldsConfig($Proj, $config, $list_config);
         $this->validateContactAttemptsConfig($Proj, $config);
         if (!empty($callback_alert_field)) {
@@ -82,11 +83,13 @@ trait ModuleUtils {
         $filter_params = [
             'selectedPrimaryFilters' => $filters['primaryFilterIds'] ?? [],
             'extraFilterValue' => $filters['extraFilterValue'] ?? '',
+            'extraFilterValue2' => $this->getExtraFilterValue2($Proj, $list_config, $filters['extraFilterValue2'] ?? ''),
         ];
 
         // Check prevent empty search
         if ($list_config['prevent_empty_search'] === true) {
-            $has_filters = !empty($filter_params['selectedPrimaryFilters']) || $filter_params['extraFilterValue'] !== '';
+            $has_filters = !empty($filter_params['selectedPrimaryFilters']) || $filter_params['extraFilterValue'] !== ''
+                || $filter_params['extraFilterValue2'] !== '';
             if (!$has_filters) {
                 return ['success' => true, 'records' => [], 'totalRecords' => 0];
             }
@@ -112,6 +115,24 @@ trait ModuleUtils {
         $results = $this->processRecords($data, $Proj, $metadata, $display_fields, $primary_filter_metadata, $filter_params, $list_config, $primary_filter_field, $callback_alert_field);
 
         return ['success' => true, 'records' => $results, 'totalRecords' => count($results)];
+    }
+
+    /**
+     * The value to filter by for the second additional filter dropdown: the value the page sent, as a string, if it
+     * is one of the choices of the field this call list uses for that filter; otherwise '' (no filter).
+     *
+     * The page restores the dropdown's value from the saved page state. After the setting is cleared, pointed at
+     * another field, or a choice is removed, that saved value can be one the dropdown doesn't offer. It would then
+     * keep filtering the list while the dropdown shows nothing to reset.
+     */
+    private function getExtraFilterValue2($Proj, $list_config, $sent_value) {
+        $filter_field = $list_config['display_filter_fields_2'] ?? null;
+        if (empty($filter_field) || !isset($Proj->metadata[$filter_field]) || !is_scalar($sent_value)) {
+            return '';
+        }
+        $value = (string)$sent_value;
+        $choices = $this->getFieldValues($filter_field, $Proj);
+        return ($value !== '' && is_array($choices) && array_key_exists($value, $choices)) ? $value : '';
     }
 
     public function handleGetPageState($config_index = 0) {
@@ -353,6 +374,18 @@ trait ModuleUtils {
             $data_fields[] = $filter_field;
         }
 
+        $filter_field_2 = $list_config['display_filter_fields_2'] ?? null;
+        if (!empty($filter_field_2)) {
+            $data_fields[] = $filter_field_2;
+            // Its instrument's status field too. REDCap::getData() returns only the fields asked for, and
+            // getFieldValueFromRecord() reads a non-repeating instrument's value only in an event where that
+            // status came back, so without it the filter would read blank unless the instrument has a display field.
+            $filter_form_2 = $Proj->metadata[$filter_field_2]['form_name'] ?? null;
+            if (!empty($filter_form_2)) {
+                $data_fields[] = $filter_form_2 . '_complete';
+            }
+        }
+
         foreach ($display_fields as $field) {
             if (!empty($field['fieldName']) && !($field['isVirtual'] ?? false)) {
                 $data_fields[] = $field['fieldName'];
@@ -387,6 +420,7 @@ trait ModuleUtils {
             : [];
 
         $filter_field = $list_config['display_filter_fields'] ?? null;
+        $filter_field_2 = $list_config['display_filter_fields_2'] ?? null;
         $contact_attempts_display = $list_config['display_contact_attempts'] === true;
         $contact_attempts_ranges = $this->getContactAttemptRanges($list_config);
 
@@ -420,6 +454,7 @@ trait ModuleUtils {
             }
 
             $extra_filter_raw = $this->getExtraFilterRaw($record, $filter_field, $metadata, $Proj);
+            $extra_filter_raw2 = $this->getExtraFilterRaw($record, $filter_field_2, $metadata, $Proj);
 
             foreach ($display_fields as $field_config) {
                 $field_name = $field_config['fieldName'];
@@ -440,7 +475,7 @@ trait ModuleUtils {
             }
 
             // Apply filters
-            if (!$this->recordMatchesFilters($record_info, $extra_filter_raw, $filter_params)) {
+            if (!$this->recordMatchesFilters($record_info, $extra_filter_raw, $filter_params, $extra_filter_raw2)) {
                 continue;
             }
 
@@ -580,7 +615,7 @@ trait ModuleUtils {
         return ['value' => $attempt_strings, '__SORT__', $total_attempts];
     }
 
-    private function recordMatchesFilters($record_info, $extra_filter_raw, $filter_params) {
+    private function recordMatchesFilters($record_info, $extra_filter_raw, $filter_params, $extra_filter_raw2 = null) {
         $include_record = true;
         $primary_filter_raw = $record_info['primaryFilter']['raw'];
 
@@ -616,6 +651,11 @@ trait ModuleUtils {
         // Apply extra filter
         if ($include_record && $filter_params['extraFilterValue'] !== '') {
             $include_record = $this->extraFilterMatches($extra_filter_raw, $filter_params['extraFilterValue']);
+        }
+
+        // Apply the second extra filter: a record must match every dropdown that has a value
+        if ($include_record && ($filter_params['extraFilterValue2'] ?? '') !== '') {
+            $include_record = $this->extraFilterMatches($extra_filter_raw2, $filter_params['extraFilterValue2']);
         }
 
         return $include_record;
