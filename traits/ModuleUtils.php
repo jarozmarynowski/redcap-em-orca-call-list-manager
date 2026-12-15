@@ -237,8 +237,8 @@ trait ModuleUtils {
         return $this->_metadata;
     }
 
-    private function buildFilterFieldConfig($Proj, $list_config, $metadata) {
-        $filter_field = $list_config['display_filter_fields'] ?? null;
+    private function buildFilterFieldConfig($Proj, $list_config, $metadata, $setting_key = 'display_filter_fields') {
+        $filter_field = $list_config[$setting_key] ?? null;
         if (empty($filter_field) || !isset($Proj->metadata[$filter_field])) return null;
 
         $field_values = $this->getFieldValues($filter_field, $Proj);
@@ -419,13 +419,7 @@ trait ModuleUtils {
                 }
             }
 
-            $extra_filter_raw = null;
-            if (!empty($filter_field) && isset($metadata['fields'][$filter_field])) {
-                $filter_form = $metadata['fields'][$filter_field]['form'];
-                $filter_form_events = array_reverse($metadata['forms'][$filter_form]['eventInfo'] ?? [], true);
-                $extra_filter_result = $this->getFieldValueFromRecord($record, $filter_field, $filter_form, $filter_form_events, $Proj);
-                $extra_filter_raw = $extra_filter_result['raw'];
-            }
+            $extra_filter_raw = $this->getExtraFilterRaw($record, $filter_field, $metadata, $Proj);
 
             foreach ($display_fields as $field_config) {
                 $field_name = $field_config['fieldName'];
@@ -621,20 +615,37 @@ trait ModuleUtils {
 
         // Apply extra filter
         if ($include_record && $filter_params['extraFilterValue'] !== '') {
-            // Handle checkbox fields (array) vs dropdown/radio (string)
-            if (is_array($extra_filter_raw)) {
-                // For checkboxes, check if the selected option is checked ('1')
-                $include_record = isset($extra_filter_raw[$filter_params['extraFilterValue']])
-                    && $extra_filter_raw[$filter_params['extraFilterValue']] === '1';
-            } else {
-                // For dropdowns/radio, direct comparison
-                if ($extra_filter_raw != $filter_params['extraFilterValue']) {
-                    $include_record = false;
-                }
-            }
+            $include_record = $this->extraFilterMatches($extra_filter_raw, $filter_params['extraFilterValue']);
         }
 
         return $include_record;
+    }
+
+    /**
+     * A record's raw value for an additional filter field (the dropdown above the table), read from the latest
+     * event/instance the same way as the display fields. Null when no filter field is set.
+     */
+    private function getExtraFilterRaw($record, $filter_field, $metadata, $Proj) {
+        if (empty($filter_field) || !isset($metadata['fields'][$filter_field])) return null;
+
+        $filter_form = $metadata['fields'][$filter_field]['form'];
+        $filter_form_events = array_reverse($metadata['forms'][$filter_form]['eventInfo'] ?? [], true);
+        $extra_filter_result = $this->getFieldValueFromRecord($record, $filter_field, $filter_form, $filter_form_events, $Proj);
+        return $extra_filter_result['raw'];
+    }
+
+    /**
+     * Whether a record's raw value for an additional filter field matches the value picked in its dropdown.
+     */
+    private function extraFilterMatches($extra_filter_raw, $extra_filter_value) {
+        // Handle checkbox fields (array) vs dropdown/radio (string)
+        if (is_array($extra_filter_raw)) {
+            // For checkboxes, check if the selected option is checked ('1')
+            return isset($extra_filter_raw[$extra_filter_value])
+                && $extra_filter_raw[$extra_filter_value] === '1';
+        }
+        // For dropdowns/radio, direct comparison
+        return $extra_filter_raw == $extra_filter_value;
     }
 
 
